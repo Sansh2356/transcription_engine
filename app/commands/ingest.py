@@ -5,6 +5,7 @@ import requests
 
 from app import logging
 from app.commands.cli_utils import get_transcription_url
+from app.services.database_service import get_database_service
 
 
 logger = logging.get_logger()
@@ -94,6 +95,45 @@ def run():
             )
     except Exception as e:
         logger.error(f"Pipeline request failed: {e}")
+
+
+@ingest.command()
+@click.option(
+    "--limit", default=5, type=int, help="Max queued items to transcribe"
+)
+@click.option(
+    "--scan/--no-scan",
+    default=True,
+    help="Look for new videos and classify them first",
+)
+@click.option(
+    "--correct/--no-correct", default=True, help="Correct transcripts with the LLM"
+)
+@click.option(
+    "--summarize/--no-summarize", default=False, help="Summarize transcripts"
+)
+def batch(limit, scan, correct, summarize):
+    """Scan, classify and transcribe queued items without the server.
+
+    Suited to cron: the queue lives in the database, and the command returns
+    when the work is done.
+    """
+    from app.services.ingestion_service import IngestionService
+
+    if not get_database_service().is_available:
+        raise click.ClickException(
+            "Database not configured or not reachable. Check DATABASE_URL."
+        )
+    result = IngestionService().run_batch(
+        limit=limit, scan=scan, correct=correct, summarize=summarize
+    )
+    done = result["transcribe"]
+    logger.info(
+        f"Batch complete: {done['transcribed']} transcribed, "
+        f"{done['needs_review']} need review, {len(done['errors'])} failed."
+    )
+    if any(stage["errors"] for stage in result.values()):
+        raise click.ClickException("Some items failed, see the log.")
 
 
 # ── Channel subcommands ─────────────────────────────────────────────────────

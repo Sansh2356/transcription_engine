@@ -52,6 +52,7 @@ class Transcription:
         llm_summary_model=None,
         no_db=False,
         asr_provider=None,
+        restart_completed=False,
     ):
         if llm_provider is None:
             llm_provider = settings.LLM_PROVIDER
@@ -80,6 +81,8 @@ class Transcription:
         self.status = "idle"
         self.test_mode = test_mode
         self.no_db = no_db
+        # Run a source again from the start if its last run finished.
+        self.restart_completed = restart_completed
         self.logger = get_logger()
         self.tmp_dir = (
             working_dir if working_dir is not None else tempfile.mkdtemp()
@@ -882,6 +885,9 @@ class Transcription:
         if saved is None:
             return
 
+        if self.restart_completed and saved.get("overall") == "completed":
+            return
+
         # Merge saved stages into the transcript's current (all-pending) state
         for stage_name, stage_data in saved.get("stages", {}).items():
             transcript.pipeline_state["stages"].setdefault(stage_name, stage_data)
@@ -1037,7 +1043,24 @@ class Transcription:
         else:
             db = get_database_service()
             if db.is_available:
-                db.save_from_transcript_object(transcript)
+                db.save_from_transcript_object(
+                    transcript,
+                    stt_model=self.asr_provider_name,
+                    duration_seconds=self._audio_duration(transcript),
+                )
+
+    def _audio_duration(self, transcript: Transcript) -> Optional[int]:
+        """Length of the processed audio in seconds, or None if unknown."""
+        audio_file = getattr(transcript, "audio_file", None)
+        if not audio_file or not os.path.isfile(audio_file):
+            return None
+        try:
+            import librosa
+
+            return round(librosa.get_duration(path=audio_file))
+        except Exception as e:
+            self.logger.warning(f"Could not read the audio duration: {e}")
+            return None
 
     def clean_up(self):
         self.logger.debug("Cleaning up...")

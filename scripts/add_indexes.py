@@ -59,6 +59,10 @@ def add_indexes():
         # summaries
         "CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_summaries_type ON summaries(summary_type);",
         
+        # One summary of each type per transcript (the knowledge-base site upserts on this pair).
+        # Fails if duplicates exist; remove the older ones first.
+        "CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS uq_summaries_transcript_type ON summaries(transcript_id, summary_type);",
+
         # summaries FTS (GIN index on tsvector)
         """
         CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_summaries_fts 

@@ -412,6 +412,10 @@ class Summary(Base):
     transcript = relationship("Transcript", back_populates="summaries")
 
     __table_args__ = (
+        # The knowledge-base site upserts on this pair.
+        UniqueConstraint(
+            "transcript_id", "summary_type", name="uq_summaries_transcript_type"
+        ),
         Index("idx_summaries_type", "summary_type"),
     )
 

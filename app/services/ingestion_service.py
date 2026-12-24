@@ -95,6 +95,85 @@ class IngestionService:
 
         return {"items_queued": queued, "errors": errors}
 
+    def run_batch(
+        self,
+        limit: int = 5,
+        scan: bool = True,
+        correct: bool = True,
+        summarize: bool = False,
+    ) -> dict:
+        """Scan, classify and transcribe in this process, without the server.
+
+        Meant for scheduled runs. The queue is the 'queued' items in the
+        database, so an interrupted run is picked up by the next one.
+        """
+        summary = {}
+        if scan:
+            summary["scan"] = ChannelScanner().scan_all_channels()
+            summary["classify"] = ContentClassifier().classify_all_pending()
+        summary["transcribe"] = self.transcribe_queued_items(
+            limit=limit, correct=correct, summarize=summarize
+        )
+        return summary
+
+    def transcribe_queued_items(
+        self, limit: int = 5, correct: bool = True, summarize: bool = False
+    ) -> dict:
+        """Transcribe up to `limit` queued items, one at a time."""
+        result = {"transcribed": 0, "needs_review": 0, "errors": []}
+        for item in self._db.get_items_by_status("queued", limit=limit):
+            title = item.get("title") or item["external_id"]
+            try:
+                self._transcribe_item(item, correct, summarize)
+                saved = self._db.get_item_by_id(item["id"]) or {}
+                status = saved.get("status")
+                if status not in ("transcribed", "needs_review"):
+                    raise RuntimeError("no transcript was saved, see the log")
+                result[status] += 1
+            except Exception as e:
+                logger.error(f"Failed to transcribe '{title}': {e}")
+                result["errors"].append(f"{title}: {e}")
+                self._db.update_content_item(item["id"], {"status": "failed"})
+        return result
+
+    def _transcribe_item(self, item: dict, correct: bool, summarize: bool):
+        from app.transcription import Transcription
+
+        transcription = Transcription(
+            username="ingestion_bot",
+            diarize=True,
+            markdown=True,
+            correct=correct,
+            summarize=summarize,
+            # A finished item is queued again to get a new transcript.
+            restart_completed=True,
+        )
+        transcription.add_transcription_source(
+            source_file=self._item_url(item),
+            loc=(item.get("content_source") or {}).get("slug", "misc"),
+            title=item.get("title"),
+            date=item.get("event_date") or (item.get("published_at") or "")[:10],
+            tags=(item.get("source_metadata") or {}).get("tags") or [],
+            # The database decides what still needs a transcript.
+            nocheck=True,
+        )
+        transcription.start()
+
+    @staticmethod
+    def _item_url(item: dict) -> str:
+        url = item.get("url")
+        source_type = (item.get("content_source") or {}).get("source_type", "")
+        if not url and source_type == "youtube":
+            url = f"https://www.youtube.com/watch?v={item['external_id']}"
+        if not url:
+            raise ValueError(
+                "Cannot queue item without a source URL: "
+                f"external_id={item.get('external_id')}, "
+                f"source_type={source_type or 'unknown'}, "
+                f"title={item.get('title', item.get('external_id', 'unknown'))}"
+            )
+        return url
+
     def _submit_to_pipeline(self, item: dict):
         """Submit a single item to the transcription pipeline via internal API.
 
@@ -103,19 +182,7 @@ class IngestionService:
         """
         source_info = item.get("content_source") or {}
         source_slug = source_info.get("slug", "misc")
-        source_type = source_info.get("source_type", "")
-
-        url = item.get("url")
-        if not url and source_type == "youtube":
-            url = f"https://www.youtube.com/watch?v={item['external_id']}"
-
-        if not url:
-            raise ValueError(
-                "Cannot queue item without a source URL: "
-                f"external_id={item.get('external_id')}, "
-                f"source_type={source_type or 'unknown'}, "
-                f"title={item.get('title', item.get('external_id', 'unknown'))}"
-            )
+        url = self._item_url(item)
 
         import requests
 

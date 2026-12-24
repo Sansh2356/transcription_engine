@@ -5,6 +5,8 @@ summarize = False
 github = False
 save_to_markdown = True
 needs_review = False
+# Transcripts below this many words per minute of audio are marked needs_review
+min_words_per_minute = 40
 one_sentence_per_line = True
 # VibeVoice chunk length in seconds (only used when asr_provider = vibevoice)
 vibevoice_chunk_length = 180

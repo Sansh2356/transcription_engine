@@ -4,9 +4,19 @@ from typing import Optional
 from sqlalchemy import desc
 from sqlalchemy.orm import joinedload
 
+from app.config import settings
 from app.database import get_session, is_db_configured
 from app.logging import get_logger
-from app.models import ContentItem, ContentItemSpeaker, ContentSource, PipelineRun, Speaker, Summary, Transcript
+from app.models import (
+    ContentItem,
+    ContentItemSpeaker,
+    ContentSource,
+    PipelineRun,
+    Speaker,
+    Summary,
+    Taxonomy,
+    Transcript,
+)
 
 logger = get_logger()
 
@@ -34,7 +44,44 @@ class DatabaseService:
     # Transcripts
     # =========================================================================
 
-    def save_from_transcript_object(self, transcript) -> Optional[dict]:
+    @staticmethod
+    def _status_for(word_count: int, duration_seconds: Optional[int]) -> str:
+        """'transcribed', or 'needs_review' when the text is too short for the audio.
+
+        Far fewer words than anyone speaks means the STT output is cut off or
+        garbled. Question generation only reads 'transcribed' items.
+        """
+        floor = float(settings.config.get("min_words_per_minute", "40"))
+        if word_count == 0:
+            return "needs_review"
+        if duration_seconds and word_count / (duration_seconds / 60) < floor:
+            return "needs_review"
+        return "transcribed"
+
+    @staticmethod
+    def _get_or_create_conference(session, name: str) -> Optional[Taxonomy]:
+        from app.utils import slugify
+
+        slug = slugify(name)
+        if not slug:
+            return None
+        conference = (
+            session.query(Taxonomy)
+            .filter_by(type="conference", slug=slug)
+            .first()
+        )
+        if not conference:
+            conference = Taxonomy(type="conference", name=name, slug=slug)
+            session.add(conference)
+            session.flush()
+        return conference
+
+    def save_from_transcript_object(
+        self,
+        transcript,
+        stt_model: Optional[str] = None,
+        duration_seconds: Optional[int] = None,
+    ) -> Optional[dict]:
         if not self.is_available:
             return None
             
@@ -78,9 +125,24 @@ class DatabaseService:
                             session.flush()
                         target_source_id = manual_source.id
                         
+                    raw_text = transcript.outputs.get("raw") or ""
+                    corrected_text = transcript.outputs.get("corrected_text") or None
+                    word_count = len((corrected_text or raw_text).split())
+                    status = self._status_for(word_count, duration_seconds)
+                    if status == "needs_review":
+                        logger.warning(
+                            f"'{source.title}' has {word_count} words for "
+                            f"{duration_seconds or 'unknown'} seconds of audio. "
+                            "Marked needs_review."
+                        )
+
                     ext_id = video_id if video_id else f"manual-{uuid.uuid4().hex[:12]}"
                     content_item = session.query(ContentItem).filter_by(source_id=target_source_id, external_id=ext_id).first()
-                    
+                    if not content_item and media_url:
+                        # Same media transcribed again: add a version to its item
+                        # (url is unique, so a second item could not be saved).
+                        content_item = session.query(ContentItem).filter_by(url=media_url).first()
+
                     if not content_item:
                         content_item = ContentItem(
                             source_id=target_source_id,
@@ -88,12 +150,25 @@ class DatabaseService:
                             title=source.title or 'Unknown',
                             content_type='video',
                             url=media_url,
-                            status='transcribed'
+                            status=status
                         )
                         session.add(content_item)
                         session.flush()
                     else:
-                        content_item.status = 'transcribed'
+                        content_item.status = status
+
+                    # Fill in what is known now, without replacing curated values.
+                    if source.date and not content_item.event_date:
+                        content_item.event_date = source.date
+                    conference_name = (source.conference or "").strip()
+                    if conference_name and not content_item.event_id:
+                        conference = self._get_or_create_conference(session, conference_name)
+                        if conference:
+                            content_item.event_id = conference.id
+                    item_metadata = dict(content_item.source_metadata or {})
+                    if source.tags and not item_metadata.get("tags"):
+                        item_metadata["tags"] = list(source.tags)
+                        content_item.source_metadata = item_metadata
 
                     # Lock existing transcripts to prevent race condition
                     existing_transcripts = session.query(Transcript).filter_by(content_item_id=content_item.id).with_for_update().all()
@@ -110,8 +185,11 @@ class DatabaseService:
                         content_item_id=content_item.id,
                         is_current=True,
                         version=next_version,
-                        raw_text=transcript.outputs.get("raw", ""),
-                        corrected_text=transcript.outputs.get("corrected_text") or None
+                        raw_text=raw_text,
+                        corrected_text=corrected_text,
+                        stt_model=stt_model,
+                        duration_seconds=duration_seconds,
+                        word_count=word_count,
                     )
                     session.add(t)
                     session.flush()

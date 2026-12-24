@@ -312,6 +312,8 @@ tstbtc ingest run
 curl -X POST http://localhost:8000/ingestion/run
 ```
 
+For scheduled runs, `tstbtc ingest batch --limit 5` scans, classifies and transcribes in one process, without the server. It takes its queue from the database (items with status `queued`), so an interrupted run is continued by the next one. Transcripts that are too short for their audio (`min_words_per_minute` in `config.ini`) get the status `needs_review`, and question generation skips them.
+
 The stages can also be run individually with `tstbtc ingest scan` and `tstbtc ingest classify` (or `POST /ingestion/scan` and `POST /ingestion/classify`), and results reviewed with `tstbtc ingest items list` and `tstbtc ingest items approve|reject ITEM_ID`. Queueing approved items for transcription only happens in `run`, which scans and classifies again, so running `scan` and `classify` right before it repeats that work and uses extra YouTube API quota.
 
 ## API Endpoints
