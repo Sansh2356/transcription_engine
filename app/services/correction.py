@@ -1,4 +1,6 @@
+import re
 import time
+from difflib import SequenceMatcher
 
 import openai
 from google import genai
@@ -14,6 +16,30 @@ logger = get_logger()
 
 MAX_CHUNK_SIZE = 5000
 MIN_LENGTH_RATIO = 0.7
+# Share of the words a correction must keep. Below it, the model has dropped,
+# repeated or rewritten text.
+MIN_WORD_SIMILARITY = 0.8
+
+
+def _similarity(before: str, after: str) -> float:
+    """0-1, comparing words in order and ignoring case and punctuation."""
+    a, b = (re.findall(r"\w+", text.lower()) for text in (before, after))
+    return SequenceMatcher(None, a, b, autojunk=False).ratio()
+
+
+def _split_paragraph(text: str, max_size: int) -> list[str]:
+    """Split one long paragraph after a sentence, or at a space if it has none."""
+    parts = []
+    while len(text) > max_size:
+        window = text[:max_size]
+        cut = max(window.rfind(end) for end in (". ", "? ", "! ")) + 1
+        if cut <= 0:
+            cut = window.rfind(" ")
+        if cut <= 0:
+            cut = max_size
+        parts.append(text[:cut].strip())
+        text = text[cut:].strip()
+    return [*parts, text]
 
 
 class CorrectionService:
@@ -37,12 +63,17 @@ class CorrectionService:
     def _split_into_chunks(
         self, text: str, max_size: int = MAX_CHUNK_SIZE
     ) -> list[str]:
-        """Split text into chunks at paragraph boundaries."""
+        """Split text into chunks at paragraph boundaries, or at sentences in long paragraphs."""
         if len(text) <= max_size:
             return [text]
 
         chunks = []
-        paragraphs = text.split("\n\n")
+        # Whisper returns the whole talk as a single paragraph.
+        paragraphs = [
+            part
+            for para in text.split("\n\n")
+            for part in _split_paragraph(para, max_size)
+        ]
         current_chunk = ""
 
         for para in paragraphs:
@@ -128,6 +159,14 @@ class CorrectionService:
                             f"[CORRECTION TRUNCATED] chunk {i}/{num_chunks}: "
                             f"output {len(corrected_text)} chars vs input {len(chunk)} chars "
                             f"({len(corrected_text)/len(chunk):.0%}). Using original."
+                        )
+                        corrected_chunks.append(chunk)
+                    elif (
+                        similarity := _similarity(chunk, corrected_text)
+                    ) < MIN_WORD_SIMILARITY:
+                        logger.warning(
+                            f"[CORRECTION REJECTED] chunk {i}/{num_chunks}: "
+                            f"only {similarity:.0%} of the words match. Using original."
                         )
                         corrected_chunks.append(chunk)
                     else:

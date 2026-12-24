@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import time
 
 import ollama
@@ -9,6 +10,19 @@ from app.transcript import Transcript
 
 
 logger = get_logger()
+
+# Small models sometimes copy the example values from the prompt.
+PLACEHOLDER = re.compile(
+    r"(name|speaker|topic)\s*\d*|event name|unknown|none|n/a", re.IGNORECASE
+)
+
+
+def _is_real(value) -> bool:
+    return (
+        isinstance(value, str)
+        and bool(value.strip())
+        and not PLACEHOLDER.fullmatch(value.strip())
+    )
 
 
 class MetadataExtractorService:
@@ -186,19 +200,19 @@ class MetadataExtractorService:
             if not isinstance(speakers, list):
                 speakers = [speakers] if speakers else []
             speakers = [
-                s.strip() for s in speakers if isinstance(s, str) and s.strip()
+                s.strip() for s in speakers if _is_real(s)
             ]
 
             conference = result.get("conference", "")
             if not isinstance(conference, str):
                 conference = str(conference) if conference else ""
-            conference = conference.strip()
+            conference = conference.strip() if _is_real(conference) else ""
 
             topics = result.get("topics", [])
             if not isinstance(topics, list):
                 topics = [topics] if topics else []
             topics = [
-                t.strip() for t in topics if isinstance(t, str) and t.strip()
+                t.strip() for t in topics if _is_real(t)
             ]
 
             return {

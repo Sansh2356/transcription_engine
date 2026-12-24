@@ -45,7 +45,16 @@ class WhisperService(BaseTranscriptionService):
                     "Whisper is not installed. Install with 'pip install .[whisper]'"
                 )
 
-    def audio_to_text(self, audio_file):
+    @staticmethod
+    def _hint(transcript: Transcript):
+        """Names and terms Whisper should expect, so it does not mishear them."""
+        source = transcript.source
+        hint = f"{source.title}." if source.title else ""
+        if source.speakers:
+            hint += f" Speaker: {', '.join(source.speakers)}."
+        return hint.strip() or None
+
+    def audio_to_text(self, audio_file, hint=None):
         logger.info(
             f"Transcribing audio to text using whisper ({self.model}) ..."
         )
@@ -53,7 +62,7 @@ class WhisperService(BaseTranscriptionService):
 
         try:
             my_model = self._whisper.load_model(self.model)
-            result = my_model.transcribe(audio_file)
+            result = my_model.transcribe(audio_file, initial_prompt=hint)
 
             return result
         except Exception as e:
@@ -171,7 +180,7 @@ class WhisperService(BaseTranscriptionService):
     def transcribe(self, transcript: Transcript) -> None:
         try:
             transcription_service_output = self.audio_to_text(
-                transcript.audio_file
+                transcript.audio_file, hint=self._hint(transcript)
             )
             transcript.outputs["transcription_service_output_file"] = (
                 self.write_to_json_file(
