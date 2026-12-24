@@ -1,5 +1,7 @@
 [DEFAULT]
 asr_provider = whisper
+# Whisper model (only used when asr_provider = whisper), e.g. small.en for better text
+model = tiny.en
 diarize = True
 summarize = False
 github = False

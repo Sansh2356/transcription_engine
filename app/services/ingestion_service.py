@@ -137,9 +137,11 @@ class IngestionService:
         return result
 
     def _transcribe_item(self, item: dict, correct: bool, summarize: bool):
+        from app.config import settings
         from app.transcription import Transcription
 
         transcription = Transcription(
+            model=settings.config.get("model", "tiny.en"),
             username="ingestion_bot",
             diarize=True,
             markdown=True,
@@ -195,6 +197,7 @@ class IngestionService:
         data = {
             "source": url,
             "loc": source_slug,
+            "model": settings.config.get("model", "tiny.en"),
             "asr_provider": settings.ASR_PROVIDER,
             "diarize": True,
             "markdown": True,

@@ -148,3 +148,16 @@ def test_failed_item_is_marked_failed(session, monkeypatch):
     assert len(result["transcribe"]["errors"]) == 1
     session.refresh(item)
     assert item.status == "failed"
+
+
+def test_ingestion_uses_configured_whisper_model(monkeypatch):
+    monkeypatch.setattr("app.config.settings.config", {"model": "small.en"})
+    item = {"id": "1", "external_id": "abc", "url": AUDIO}
+    service = IngestionService()
+    service._db = mock.MagicMock()
+    with mock.patch("app.transcription.Transcription") as transcription:
+        service._transcribe_item(item, correct=False, summarize=False)
+    assert transcription.call_args.kwargs["model"] == "small.en"
+    with mock.patch("requests.post") as post:
+        service._submit_to_pipeline(item)
+    assert post.call_args.kwargs["data"]["model"] == "small.en"
