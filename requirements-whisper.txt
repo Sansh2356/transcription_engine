@@ -1,1 +1,1 @@
-openai-whisper==20230314
+openai-whisper==20250625

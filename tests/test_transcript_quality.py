@@ -6,7 +6,7 @@ from unittest import mock
 
 from app.services.correction import CorrectionService
 from app.services.metadata_extractor import MetadataExtractorService
-from app.services.providers.whisper import WhisperService
+from app.services.providers.whisper import BITCOIN_TERMS, WhisperService
 
 
 # Shaped like Whisper output: one paragraph, no blank lines.
@@ -43,10 +43,12 @@ def test_whisper_gets_title_and_speakers():
             "a.mp3", hint=service._hint(SimpleNamespace(source=source))
         )
     model.transcribe.assert_called_once_with(
-        "a.mp3", initial_prompt="Utreexo. Speaker: Davidson Souza."
+        "a.mp3",
+        initial_prompt=f"Utreexo. Speaker: Davidson Souza. {BITCOIN_TERMS}",
+        carry_initial_prompt=True,
     )
     empty = SimpleNamespace(title=None, speakers=[])
-    assert service._hint(SimpleNamespace(source=empty)) is None
+    assert service._hint(SimpleNamespace(source=empty)) == BITCOIN_TERMS
 
 
 def test_long_paragraph_is_split_without_losing_words():

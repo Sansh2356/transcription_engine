@@ -12,6 +12,13 @@ from app.services.providers.base import BaseTranscriptionService
 
 logger = get_logger()
 
+# Common terms Whisper mishears. Without UTXO here, a hint that names a similar
+# word (such as a talk about Utreexo) makes Whisper write that word instead.
+BITCOIN_TERMS = (
+    "Bitcoin terms: UTXO, UTXOs, UTXO set, Merkle tree, Merkle forest, "
+    "Lightning, gossip, SPV, LSP."
+)
+
 
 class WhisperService(BaseTranscriptionService):
     PROVIDER_NAME = "whisper"
@@ -52,7 +59,7 @@ class WhisperService(BaseTranscriptionService):
         hint = f"{source.title}." if source.title else ""
         if source.speakers:
             hint += f" Speaker: {', '.join(source.speakers)}."
-        return hint.strip() or None
+        return f"{hint} {BITCOIN_TERMS}".strip()
 
     def audio_to_text(self, audio_file, hint=None):
         logger.info(
@@ -62,7 +69,9 @@ class WhisperService(BaseTranscriptionService):
 
         try:
             my_model = self._whisper.load_model(self.model)
-            result = my_model.transcribe(audio_file, initial_prompt=hint)
+            result = my_model.transcribe(
+                audio_file, initial_prompt=hint, carry_initial_prompt=True
+            )
 
             return result
         except Exception as e:
